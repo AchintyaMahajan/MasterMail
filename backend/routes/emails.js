@@ -75,48 +75,59 @@ router.get('/safe-deleted', authMiddleware, async (req, res) => {
 
 // ── POST /api/emails/generate-reply ──────────────────────────────────────
 router.post('/generate-reply', authMiddleware, async (req, res) => {
-  const { emailId, userDraft = '' } = req.body;
-  const email = await Email.findOne({ emailId, userId: req.user.userId });
-  if (!email) return res.status(404).json({ error: 'Email not found' });
+  try {
+    const { emailId, userDraft = '' } = req.body;
+    const email = await Email.findOne({ emailId, userId: req.user.userId });
+    if (!email) return res.status(404).json({ error: 'Email not found' });
 
-  const systemPrompt = `You are a professional email assistant. Generate a polite, concise, professional reply.`;
-  let prompt = `Original Email:\nFrom: ${email.senderName} <${email.senderEmail}>\nSubject: ${email.subject}\nBody: ${email.body.substring(0, 1000)}\n\nGenerate a professional reply.`;
-  if (userDraft) prompt += `\n\nUser's draft or context: ${userDraft}`;
+    const systemPrompt = `You are a professional email assistant. Generate a polite, concise, professional reply.`;
+    let prompt = `Original Email:\nFrom: ${email.senderName} <${email.senderEmail}>\nSubject: ${email.subject}\nBody: ${email.body.substring(0, 1000)}\n\nGenerate a professional reply.`;
+    if (userDraft) prompt += `\n\nUser's draft or context: ${userDraft}`;
 
-  const reply = await callGeminiAI('generate', prompt, systemPrompt);
-  await Email.updateOne({ emailId }, { draftReply: reply });
-  return res.json({ generatedReply: reply });
+    const reply = await callGeminiAI('generate', prompt, systemPrompt);
+    await Email.updateOne({ emailId }, { draftReply: reply });
+    return res.json({ generatedReply: reply });
+  } catch (err) {
+    console.error('[generate-reply] Error:', err.message, err.stack);
+    return res.status(500).json({ error: 'AI generation failed', details: err.message });
+  }
 });
 
 // ── POST /api/emails/send-reply ───────────────────────────────────────────
 router.post('/send-reply', authMiddleware, async (req, res) => {
-  const { emailId, replyBody, accessToken } = req.body;
-  if (!accessToken) return res.status(400).json({ error: 'accessToken is required' });
+  try {
+    const { emailId, replyBody, accessToken } = req.body;
+    if (!accessToken) return res.status(400).json({ error: 'accessToken is required' });
 
-  const email = await Email.findOne({ emailId, userId: req.user.userId });
-  if (!email) return res.status(404).json({ error: 'Email not found' });
+    const email = await Email.findOne({ emailId, userId: req.user.userId });
+    if (!email) return res.status(404).json({ error: 'Email not found' });
 
-  const gmail = buildGmailClient(accessToken);
-  const rawEmail = [
-    `To: ${email.senderEmail}`,
-    `Subject: Re: ${email.subject}`,
-    `In-Reply-To: ${email.gmailId}`,
-    `References: ${email.gmailId}`,
-    'Content-Type: text/plain; charset=utf-8',
-    '',
-    replyBody,
-  ].join('\r\n');
+    const gmail = buildGmailClient(accessToken);
+    const rawEmail = [
+      `To: ${email.senderEmail}`,
+      `Subject: Re: ${email.subject}`,
+      `In-Reply-To: ${email.gmailId}`,
+      `References: ${email.gmailId}`,
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      replyBody,
+    ].join('\r\n');
 
-  const encoded = Buffer.from(rawEmail).toString('base64')
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const encoded = Buffer.from(rawEmail).toString('base64')
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
-  const response = await gmail.users.messages.send({
-    userId: 'me',
-    requestBody: { raw: encoded, threadId: email.threadId },
-  });
+    const response = await gmail.users.messages.send({
+      userId: 'me',
+      requestBody: { raw: encoded, threadId: email.threadId },
+    });
 
-  await Email.updateOne({ emailId }, { isRead: true, draftReply: null });
-  return res.json({ message: 'Reply sent successfully', gmailMessageId: response.data.id });
+    await Email.updateOne({ emailId }, { isRead: true, draftReply: null });
+    return res.json({ message: 'Reply sent successfully', gmailMessageId: response.data.id });
+  } catch (err) {
+    console.error('[send-reply] Error:', err.message, err.stack);
+    const status = err.code === 401 ? 401 : 500;
+    return res.status(status).json({ error: 'Failed to send reply', details: err.message });
+  }
 });
 
 // ── POST /api/emails/bulk-action ─────────────────────────────────────────

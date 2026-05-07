@@ -213,19 +213,19 @@ const Dashboard = () => {
     try {
       const { data } = await api.post('/api/emails/generate-reply', { emailId: selectedEmail.emailId, userDraft: replyText });
       setReplyText(data.generatedReply);
-    } catch { toast.error('AI generation failed'); }
+    } catch (err) { toast.error(err.response?.data?.details || 'AI generation failed'); }
     finally { setIsGenerating(false); }
   };
 
   const sendReply = async () => {
-    if (!gmailToken) { toast.error('Gmail token missing'); return; }
+    if (!gmailToken) { toast.error('Gmail token missing — try re-logging in'); return; }
     try {
       await api.post('/api/emails/send-reply', { emailId: selectedEmail.emailId, replyBody: replyText, accessToken: gmailToken });
       toast.success('Reply sent!');
       setReplyText('');
       setSelectedEmail(null);
       setEmails(prev => prev.filter(e => e.emailId !== selectedEmail.emailId));
-    } catch { toast.error('Failed to send reply'); }
+    } catch (err) { toast.error(err.response?.data?.details || 'Failed to send reply'); }
   };
 
   const handleLogout = async () => { await logout(); navigate('/login', { replace: true }); };
